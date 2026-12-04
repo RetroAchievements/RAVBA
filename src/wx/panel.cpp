@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 
 #ifdef __WXGTK__
     #include <X11/Xlib.h>
@@ -19,6 +20,7 @@
 #endif
 
 #include <wx/dcbuffer.h>
+#include <wx/file.h>
 #include <wx/menu.h>
 
 #include "components/draw_text/draw_text.h"
@@ -362,11 +364,12 @@ void GameArea::LoadGame(const wxString& name)
 
         rom_crc32 = crc32(0L, g_rom, rom_size);
 
+        bool patch_applied = false;
         if (loadpatch) {
             // don't use real rom size or it might try to resize rom[]
             // instead, use known size of rom[]
             int size = 0x2000000 < rom_size ? 0x2000000 : rom_size;
-            applyPatch(UTF8(pfn.GetFullPath()), &g_rom, &size);
+            patch_applied = applyPatch(UTF8(pfn.GetFullPath()), &g_rom, &size);
             // that means we no longer really know rom_size either <sigh>
 
             gbaUpdateRomSize(size);
@@ -441,7 +444,26 @@ void GameArea::LoadGame(const wxString& name)
         emusys = &GBASystem;
 
 #ifdef RETROACHIEVEMENTS
-        RA_OnLoadNewRom(GBA, g_rom, rom_size, loaded_game.GetName().c_str());
+        // The GBA core caps ROMs at 32MB. When the file contains data beyond
+        // that limit, hash the original file so the RetroAchievements hash
+        // matches the ROM on disk.
+        std::vector<uint8_t> rom_data;
+        if (!patch_applied && !badfile && rom_size == 0x2000000) {
+            const wxString rom_path = wxString::FromUTF8(fn);
+            const wxULongLong file_size = wxFileName(rom_path).GetSize();
+            if (file_size > rom_size) {
+                rom_data.resize(static_cast<size_t>(file_size.GetValue()));
+                wxFile file(rom_path);
+                if (!file.IsOpened() ||
+                    static_cast<size_t>(file.Read(rom_data.data(), rom_data.size())) != rom_data.size())
+                    rom_data.clear();
+            }
+        }
+
+        RA_OnLoadNewRom(GBA,
+            rom_data.empty() ? g_rom : rom_data.data(),
+            rom_data.empty() ? rom_size : rom_data.size(),
+            loaded_game.GetName().c_str());
 #endif
     }
 
